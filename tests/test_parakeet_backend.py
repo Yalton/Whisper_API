@@ -188,3 +188,76 @@ def test_whisper_and_parakeet_stay_loaded_side_by_side(monkeypatch):
         assert not transcription.model_is_loaded("parakeet")
     finally:
         transcription.reset_model_state()
+
+
+def test_parakeet_passes_never_overlap(parakeet, tmp_path):
+    import threading
+    import time
+
+    active = []
+    overlaps = []
+    original = parakeet.transcribe
+
+    def slow(audio, **kwargs):
+        active.append(1)
+        if len(active) > 1:
+            overlaps.append(len(active))
+        time.sleep(0.2)
+        try:
+            return original(audio, **kwargs)
+        finally:
+            active.pop()
+
+    parakeet.transcribe = slow
+    first, second = tmp_path / "a.wav", tmp_path / "b.wav"
+    make_audio(first, 1)
+    make_audio(second, 1)
+    threads = [
+        threading.Thread(target=lambda p=p: asyncio.run(
+            transcription.transcribe_audio(str(p), backend="parakeet")))
+        for p in (first, second)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert overlaps == []
+    assert len(parakeet.calls) == 2
+
+
+def test_a_failed_parakeet_pass_reloads_the_model(parakeet, tmp_path):
+    path = tmp_path / "a.wav"
+    make_audio(path, 1)
+    original = parakeet.transcribe
+
+    def broken(audio, **kwargs):
+        raise RuntimeError("cuda")
+
+    parakeet.transcribe = broken
+    with pytest.raises(RuntimeError):
+        asyncio.run(transcription.transcribe_audio(str(path), backend="parakeet"))
+    assert "parakeet" not in transcription._models
+    parakeet.transcribe = original
+    asyncio.run(transcription.transcribe_audio(str(path), backend="parakeet"))
+    assert "parakeet" in transcription._models
+
+
+@pytest.mark.parametrize("model", [None, "", "whisper-1", "large-v3", "parakeet", "gpt-4o-transcribe"])
+def test_only_backend_ignores_the_model_field(monkeypatch, model):
+    monkeypatch.setattr(transcription.settings, "ASR_BACKEND", "whisper")
+    monkeypatch.setattr(transcription.settings, "ASR_ONLY_BACKEND", "parakeet")
+    assert transcription.resolve_backend(model) == "parakeet"
+
+
+def test_without_only_backend_the_model_field_still_chooses(monkeypatch):
+    monkeypatch.setattr(transcription.settings, "ASR_BACKEND", "parakeet")
+    monkeypatch.setattr(transcription.settings, "ASR_ONLY_BACKEND", "")
+    assert transcription.resolve_backend("whisper-1") == "whisper"
+    assert transcription.resolve_backend("other") == "parakeet"
+
+
+def test_an_unknown_only_backend_is_refused(monkeypatch):
+    monkeypatch.setattr(transcription.settings, "ASR_ONLY_BACKEND", "qwen")
+    with pytest.raises(ValueError):
+        transcription.resolve_backend("whisper-1")

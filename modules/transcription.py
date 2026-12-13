@@ -30,6 +30,10 @@ _models: dict[str, Any] = {}
 _active = {backend: 0 for backend in BACKENDS}
 _last_used = {backend: 0.0 for backend in BACKENDS}
 _lock = threading.Lock()
+# NeMo models are not safe to share between threads: two transcribe() calls at
+# once collide in its CUDA graph capture and freeze/unfreeze bookkeeping, and the
+# model then fails every later request. One Parakeet pass runs at a time.
+_parakeet_lock = threading.Lock()
 
 
 def now() -> float:
@@ -42,8 +46,11 @@ def resolve_backend(model: str | None) -> str:
     Anything naming Parakeet selects it and anything naming Whisper (including
     `whisper-1` and bare size names such as `large-v3`) selects Whisper. Other
     values, or none, fall back to ASR_BACKEND so existing callers that send
-    arbitrary model names keep working.
+    arbitrary model names keep working. With ASR_ONLY_BACKEND set, that
+    backend is used whatever the request names.
     """
+    if settings.ASR_ONLY_BACKEND:
+        return _backend(settings.ASR_ONLY_BACKEND)
     name = (model or "").strip().lower()
     if "parakeet" in name or name == settings.PARAKEET_MODEL.lower():
         return "parakeet"
@@ -116,6 +123,12 @@ def reset_model_state() -> None:
             _active[backend] = 0
             _last_used[backend] = 0.0
     _release_runtime_memory()
+
+
+def _drop_model(backend: str, model) -> None:
+    with _lock:
+        if _models.get(backend) is model:
+            del _models[backend]
 
 
 def _release_runtime_memory() -> None:
@@ -447,9 +460,15 @@ def _transcribe_parakeet(model, file_path, include_word_timestamps, language):
         wav_path = os.path.join(work_dir, "audio.wav")
         _ffmpeg_to_mono_16k(file_path, [wav_path])
         duration = _audio_duration(wav_path)
-        hypothesis = model.transcribe(
-            [wav_path], batch_size=1, timestamps=True, verbose=False
-        )[0]
+        with _parakeet_lock:
+            try:
+                hypothesis = model.transcribe(
+                    [wav_path], batch_size=1, timestamps=True, verbose=False
+                )[0]
+            except Exception:
+                # A failed pass can leave the model unusable; load it afresh next time.
+                _drop_model("parakeet", model)
+                raise
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
 

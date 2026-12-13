@@ -8,6 +8,10 @@ class Settings:
     # Backend for requests whose `model` field names neither Whisper nor
     # Parakeet: `whisper` or `parakeet`.
     ASR_BACKEND = os.getenv("ASR_BACKEND", "whisper").strip().lower()
+    # When set (`whisper` or `parakeet`), every request uses this backend and
+    # the `model` field is ignored, so an instance that runs only Parakeet never
+    # loads Whisper for a client that sends OpenAI's default `whisper-1`.
+    ASR_ONLY_BACKEND = os.getenv("ASR_ONLY_BACKEND", "").strip().lower()
     MODEL_SIZE = os.getenv("WHISPER_MODEL_SIZE", "base")
     COMPUTE_DEVICE = os.getenv("COMPUTE_DEVICE", "cpu")
     PARAKEET_MODEL = os.getenv("PARAKEET_MODEL", "nvidia/parakeet-tdt-0.6b-v3")
