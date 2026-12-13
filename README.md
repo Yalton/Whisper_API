@@ -231,6 +231,11 @@ The application's behavior can be customized using environment variables. When r
   `Authorization: Bearer <token>`. The legacy raw-token header remains supported.
 - `ASR_BACKEND`: `whisper` (default) or `parakeet`; the backend for requests
   whose `model` field names neither.
+- `ASR_ONLY_BACKEND`: `whisper` or `parakeet`. When set, every request uses
+  that backend and the `model` field is ignored. Use it to run a second
+  instance that serves only Parakeet, with its own token and port, so a client
+  that sends OpenAI's default `whisper-1` never loads Whisper there. Empty
+  (default) keeps the per-request choice above.
 - `WHISPER_MODEL_SIZE`: The model size of the Whisper model to use (e.g., `tiny`, `base`, `small`, `medium`, `large`, `large-v2`).
 - `COMPUTE_DEVICE`: Set to `cuda` to use GPU acceleration, or `cpu` for CPU processing.
 - `WHISPER_BATCH_SIZE`: Whisper only. Above `0`, uses faster-whisper's
