@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # The tests mock faster_whisper/torch/nemo, so the heavy model
+      # dependencies from requirements.txt are not needed here.
+      - name: Install test dependencies
+        run: |
+          python -m pip install \
+            fastapi aiofiles httpx yt-dlp python-multipart uvicorn \
+            pytest pytest-asyncio
+      - name: Run tests
+        run: pytest
