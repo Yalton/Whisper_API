@@ -11,7 +11,7 @@ pytest -q
 ## Notes
 
 - Local ASR HTTP API (`main.py`, `modules/`, `docker-compose.yml`) deployed on `mlbox`.
-- See [README.md](README.md) and [QWEN3_ASR_MIGRATION.md](QWEN3_ASR_MIGRATION.md) for model/runtime details.
+- See [README.md](README.md) for model and runtime details.
 
 <!-- arc:begin -->
 ## Architecture (arc)

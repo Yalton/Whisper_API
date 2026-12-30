@@ -1,4 +1,4 @@
-from fastapi import APIRouter, File, UploadFile, HTTPException, Form, BackgroundTasks, Depends, Request
+from fastapi import APIRouter, File, UploadFile, HTTPException, Form, Depends, Request
 from typing import Optional, List
 import asyncio
 import contextlib
@@ -70,7 +70,6 @@ async def test_api():
 
 @router.post("/v1/audio/language_detection/", summary="Language Detection endpoint", description="Endpoint to detect spoken langauge in provided clip or youtube video")
 async def language_detection(
-    background_tasks: BackgroundTasks,
     file: Optional[UploadFile] = File(None),
     youtube_url: Optional[str] = Form(None), 
     model: Optional[str] = Form(default=None),
@@ -115,7 +114,6 @@ async def language_detection(
 @router.post("/v1/audio/transcriptions", include_in_schema=False)
 async def transcribe_upload_file(
     request: Request,
-    background_tasks: BackgroundTasks,
     file: Optional[UploadFile] = File(None),
     youtube_url: Optional[str] = Form(None),
     timestamp_granularities: List[str] = Form(

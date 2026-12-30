@@ -44,8 +44,7 @@ def download_youtube_audio(youtube_url: str, download_path: str) -> str:
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
         info_dict = ydl.extract_info(youtube_url, download=False)
         ydl.download([youtube_url])
-        filename = ydl.prepare_filename(info_dict)
-        # Update the filename to the correct format as per the postprocessor
+        # The postprocessor above converts to mp3.
         audio_file_path = download_path + '/' + info_dict['id'] + '.mp3'
     
     return audio_file_path

@@ -3,12 +3,8 @@
 [![Issues][issues-shield]][issues-url]
 [![MIT License][license-shield]][license-url]
 
-<!-- PROJECT LOGO -->
 <br />
 <div align="center">
-  <a href="https://github.com/Yalton/Whisper_API">
-    <!-- You can add a logo here -->
-  </a>
 
 <h3 align="center">Local ASR API</h3>
 
@@ -26,8 +22,7 @@
     </li>
     <li><a href="#getting-started">Getting Started</a></li>
     <li><a href="#usage">Usage</a></li>
-    <li><a href="#roadmap">Roadmap</a></li>
-    <li><a href="#contributing">Contributing</a></li>
+    <li><a href="#configuration">Configuration</a></li>
     <li><a href="#license">License</a></li>
     <li><a href="#contact">Contact</a></li>
     <li><a href="#acknowledgments">Acknowledgments</a></li>
@@ -58,7 +53,6 @@ This is an ASR/speech-to-text service. It does not perform TTS/text-to-speech.
 
 ### Built With
 
-This section should list any major frameworks/libraries used to bootstrap your project. Leave any add-ons/plugins for the acknowledgements section. Here are a few examples:
 - [FastAPI](https://fastapi.tiangolo.com/)
 - [yt-dlp](https://github.com/yt-dlp/yt-dlp)
 - [faster-whisper](https://github.com/SYSTRAN/faster-whisper.git)
@@ -71,7 +65,7 @@ To get a local copy up and running follow these simple steps. This project suppo
 
 ### Prerequisites
 
-- Python 3.9 or higher (Python 3.12 is recommended)
+- Python 3.10 or higher (Python 3.12 is recommended)
 - Docker and Docker Compose (for running with Docker)
 - NVIDIA Docker Runtime (if using CUDA for GPU acceleration)
 
@@ -216,7 +210,7 @@ Word breaks the clip up into words and provides timestamps for every detected wo
 curl http://localhost:8000/v1/audio/transcriptions/ \
   -H 'Authorization: auth_token' \
   -H "Content-Type: multipart/form-data" \
-  -F 'youtube_url=https://www.youtube.com/watch?v=2Hm8MB9Jx1k'
+  -F 'youtube_url=https://www.youtube.com/watch?v=2Hm8MB9Jx1k' \
   -F "timestamp_granularities=segment" \
   -F "response_format=verbose_json"
 ```
@@ -229,7 +223,7 @@ The response: [Response](docs/segment.json)
 curl http://localhost:8000/v1/audio/transcriptions/ \
   -H 'Authorization: auth_token' \
   -H "Content-Type: multipart/form-data" \
-  -F 'youtube_url=https://www.youtube.com/watch?v=2Hm8MB9Jx1k'
+  -F 'youtube_url=https://www.youtube.com/watch?v=2Hm8MB9Jx1k' \
   -F "timestamp_granularities=word" \
   -F "response_format=verbose_json"
 ```
@@ -378,14 +372,7 @@ Project Link: [https://github.com/Yalton/Whisper_API](https://github.com/Yalton/
 - [yt-dlp](https://github.com/yt-dlp/yt-dlp)
 
 <!-- MARKDOWN LINKS & IMAGES -->
-[contributors-shield]: https://img.shields.io/github/contributors/Yalton/Whisper_API.svg?style=for-the-badge
-[contributors-url]: https://github.com/Yalton/Whisper_API/graphs/contributors
-[forks-shield]: https://img.shields.io/github/forks/Yalton/Whisper_API.svg?style=for-the-badge
-[forks-url]: https://github.com/Yalton/Whisper_API/network/members
-[stars-shield]: https://img.shields.io/github/stars/Yalton/Whisper_API.svg?style=for-the-badge
-[stars-url]: https://github.com/Yalton/Whisper_API/stargazers
 [issues-shield]: https://img.shields.io/github/issues/Yalton/Whisper_API.svg?style=for-the-badge
 [issues-url]: https://github.com/Yalton/Whisper_API/issues
 [license-shield]: https://img.shields.io/github/license/Yalton/Whisper_API.svg?style=for-the-badge
 [license-url]: https://github.com/Yalton/Whisper_API/blob/master/LICENSE.txt
-[product-screenshot]: images/screenshot.png
