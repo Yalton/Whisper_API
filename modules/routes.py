@@ -1,12 +1,17 @@
-from fastapi import APIRouter, File, UploadFile, HTTPException, Form, BackgroundTasks, Depends
+from fastapi import APIRouter, File, UploadFile, HTTPException, Form, BackgroundTasks, Depends, Request
 from typing import Optional, List
+import asyncio
+import contextlib
 import os
+import threading
 import uuid
 from pathlib import Path
 from datetime import datetime
 from .transcription import (
+    RequestDropped,
     configured_model_name,
     detect_language,
+    ready,
     resolve_backend,
     save_uploaded_file,
     transcribe_audio,
@@ -24,6 +29,32 @@ def _remove_upload(file_path):
             os.remove(file_path)
         except OSError:
             settings.logger.warning("Could not remove temporary upload %s", file_path)
+
+
+@contextlib.asynccontextmanager
+async def _watch_for_hang_up(request: Request):
+    """Yields a function that tells whether the client has hung up."""
+    gone = threading.Event()
+
+    async def watch():
+        # The body is read by now, so the next message can only be this one.
+        while (await request.receive())["type"] != "http.disconnect":
+            pass
+        gone.set()
+
+    task = asyncio.create_task(watch())
+    try:
+        yield gone.is_set
+    finally:
+        task.cancel()
+
+
+@router.get("/health", summary="Readiness", description="200 when requests can be served, 503 while the model that should be in memory is not.")
+async def health():
+    if not ready():
+        raise HTTPException(status_code=503, detail="The model is not loaded")
+    return {"status": "ok"}
+
 
 @router.post("/v1/test/", summary="Test Endpoint", description="A simple test endpoint to check the API's responsiveness.")
 async def test_api():
@@ -83,6 +114,7 @@ async def language_detection(
 # directly instead of 307-redirecting, which would re-upload the audio body.
 @router.post("/v1/audio/transcriptions", include_in_schema=False)
 async def transcribe_upload_file(
+    request: Request,
     background_tasks: BackgroundTasks,
     file: Optional[UploadFile] = File(None),
     youtube_url: Optional[str] = Form(None),
@@ -134,13 +166,15 @@ async def transcribe_upload_file(
         include_word_timestamps = "word" in granularities
         backend = resolve_backend(model)
 
-        result = await transcribe_audio(
-            file_path,
-            include_word_timestamps=include_word_timestamps,
-            language=language,
-            prompt=prompt,
-            backend=backend,
-        )
+        async with _watch_for_hang_up(request) as dropped:
+            result = await transcribe_audio(
+                file_path,
+                include_word_timestamps=include_word_timestamps,
+                language=language,
+                prompt=prompt,
+                backend=backend,
+                dropped=dropped,
+            )
         
         transcription_text = " ".join([segment.text for segment in result.segments])
         
@@ -173,6 +207,12 @@ async def transcribe_upload_file(
     except HTTPException as e:
         settings.logger.error(f"HTTP Exception: {e.detail}", exc_info=True)
         raise e
+    except RequestDropped:
+        settings.logger.info("The client hung up; stopped the transcription")
+        # Nobody receives this; 499 is the usual code for it in access logs.
+        raise HTTPException(status_code=499, detail="The client hung up")
+    except NotImplementedError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         settings.logger.error(f"Unhandled exception: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error")

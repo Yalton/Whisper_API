@@ -1,0 +1,10 @@
+# For a server that runs only the parakeet-onnx backend on a processor. It
+# needs no PyTorch, NeMo, faster-whisper or yt-dlp; ffmpeg only for uploads
+# that are not 16 kHz mono WAV.
+fastapi==0.140.7
+aiofiles==24.1.0
+python-multipart==0.0.20
+uvicorn==0.51.0
+onnx-asr==0.13.0
+onnxruntime==1.32.0
+numpy==2.6.0

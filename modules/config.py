@@ -6,9 +6,9 @@ logging.basicConfig(level=logging.INFO)
 
 class Settings:
     # Backend for requests whose `model` field names neither Whisper nor
-    # Parakeet: `whisper` or `parakeet`.
+    # Parakeet: `whisper`, `parakeet` or `parakeet-onnx`.
     ASR_BACKEND = os.getenv("ASR_BACKEND", "whisper").strip().lower()
-    # When set (`whisper` or `parakeet`), every request uses this backend and
+    # When set (to one of the names above), every request uses this backend and
     # the `model` field is ignored, so an instance that runs only Parakeet never
     # loads Whisper for a client that sends OpenAI's default `whisper-1`.
     ASR_ONLY_BACKEND = os.getenv("ASR_ONLY_BACKEND", "").strip().lower()
@@ -22,7 +22,26 @@ class Settings:
     # (one frame is 80 ms). 0 keeps full attention, which needs more VRAM than
     # a 24 GB card has for a 20-minute chunk.
     PARAKEET_LOCAL_ATTENTION = int(os.getenv("PARAKEET_LOCAL_ATTENTION", "256"))
+    # The parakeet-onnx backend: the same model exported to ONNX, run by
+    # onnxruntime without PyTorch or NeMo, so it works on a plain processor.
+    # As the only backend, it is loaded before the server accepts requests.
+    # Folder holding the ONNX files. Empty downloads them from Hugging Face.
+    PARAKEET_ONNX_PATH = os.getenv("PARAKEET_ONNX_PATH", "")
+    # `int8` is small and fast; empty is full size.
+    PARAKEET_ONNX_QUANTIZATION = os.getenv("PARAKEET_ONNX_QUANTIZATION", "int8").strip()
+    # Processor threads for one request.
+    PARAKEET_ONNX_THREADS = int(os.getenv("PARAKEET_ONNX_THREADS", "4"))
+    # Longer audio is cut at its quietest moments into parts of at most this
+    # many seconds. 0 sends it whole.
+    PARAKEET_ONNX_MAX_PART_SECONDS = float(
+        os.getenv("PARAKEET_ONNX_MAX_PART_SECONDS", "20")
+    )
     AUTH_TOKEN = os.getenv("AUTH_TOKEN", "")
+    # Address and port the server listens on. The default accepts connections
+    # from other machines, which a container needs; use 127.0.0.1 to serve only
+    # this one.
+    HOST = os.getenv("ASR_HOST", "0.0.0.0")
+    PORT = int(os.getenv("ASR_PORT", "8000"))
     UPLOAD_DIRECTORY = "/tmp/uploaded_audio_files"
     # Seconds the model may sit unused before its VRAM is released. The next
     # request reloads it, costing ~32s for large-v3. Set to 0 to keep the model
