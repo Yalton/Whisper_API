@@ -50,7 +50,7 @@ fi
 [ -r "$settings" ] || fail "cannot read $settings"
 setting() { # NAME [DEFAULT]; read as text, never run
   local value
-  value="$(sed -n "s/^$1=//p" "$settings" | sed "s/[[:space:]]*#.*$//" | tail -n 1)"
+  value="$(sed -n "s/^$1=//p" "$settings" | sed 's/#.*$//; s/[[:space:]]*$//' | tail -n 1)"
   value="${value:-${2-}}"
   [ -n "$value" ] || fail "$settings does not set $1"
   printf '%s' "$value"
@@ -61,12 +61,16 @@ container="$(setting CONTAINER)"
 token_variable="$(setting TOKEN_VARIABLE)"
 token_file="$(setting TOKEN_FILE "$stack/.env")"
 check_url="$(setting CHECK_URL)"
+[[ "$check_url" =~ ^https?://[^/]+ ]] || fail "CHECK_URL is not an http address: $check_url"
+health_url="$(setting HEALTH_URL "${BASH_REMATCH[0]}/health")"
 scheduler="$(setting SCHEDULER_URL)"
 unit="$(setting SCHEDULER_UNIT)"
 idle_timeout="$(setting IDLE_TIMEOUT 1800)"
 start_timeout="$(setting START_TIMEOUT 300)"
 poll="$(setting POLL_SECONDS 5)"
 [[ "$idle_timeout" =~ ^[0-9]+$ && "$start_timeout" =~ ^[0-9]+$ ]] || fail "timeouts must be whole seconds"
+# Bash prints the whole assignment, token included, when the name is not valid.
+[[ "$token_variable" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || fail "TOKEN_VARIABLE is not a variable name: $token_variable"
 
 # --- the GPU scheduler (gpusched's admin interface); replace these three
 #     functions to use another one ---
@@ -103,7 +107,11 @@ container_token() {
 if [ -r "$token_file" ]; then
   env_file="$token_file"
 else
-  env_file=/dev/null
+  # Compose records this path on the container, and later deploys of that
+  # stack may reuse it if it exists. So use an empty file that is gone
+  # afterwards, not /dev/null: they then read the stack's own .env again.
+  env_file="$(mktemp)"
+  trap 'rm -f "$env_file"' EXIT
   token="$(container_token)" || token=""
   [ -n "$token" ] || fail "no token for $container: $token_file is not readable and the container has none"
   export "$token_variable=$token"
@@ -117,7 +125,7 @@ sharing_compose() {
 # cannot read or an edit that is not deployed yet stops here, before anything
 # is restarted. Only the image and the code may differ.
 wanted="$(sharing_compose config --hash "$service" | awk '{print $2}')"
-running="$(docker inspect "$container" --format '{{index .Config.Labels "com.docker.compose.config-hash"}}')"
+running="$(docker inspect "$container" --format '{{index .Config.Labels "com.docker.compose.config-hash"}}' 2>/dev/null)" || running=""
 [ -n "$wanted" ] && [ "$wanted" = "$running" ] ||
   fail "$container does not run with the settings in $stack; nothing was restarted"
 
@@ -139,6 +147,8 @@ wait_idle() { # two looks in a row, so a client between two requests is seen
 
 wait_idle "nothing was restarted; the next deploy tries again"
 docker compose up -d --remove-orphans
+# This stack is new now, so give the other one time even if the wait was long.
+[ "$deadline" -ge $((SECONDS + start_timeout)) ] || deadline=$((SECONDS + start_timeout))
 
 while :; do
   wait_idle "$container still runs the old version; the next deploy tries again"
@@ -162,8 +172,17 @@ image="$(docker inspect "$container" --format '{{.Image}}')"
 latest="$(docker image inspect "$(docker inspect "$container" --format '{{.Config.Image}}')" --format '{{.Id}}')"
 [ "$image" = "$latest" ] || fail "$container still uses the old image"
 end=$((SECONDS + start_timeout))
-until [ "$(docker inspect "$container" --format '{{.State.Health.Status}}')" = healthy ]; do
-  [ "$SECONDS" -lt "$end" ] || fail "$container is not healthy after $start_timeout s"
+while :; do
+  health="$(docker inspect "$container" --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}')" || health="missing"
+  case "$health" in
+    unhealthy | missing) fail "$container is $health" ;;
+    healthy | none) # without a health check of its own, the address decides
+      code="$(curl -sS --max-time 60 -o /dev/null -w '%{http_code}' "$health_url")" || code="none"
+      [ "$code" != 200 ] || break
+      health="$health, but $health_url answered $code"
+      ;;
+  esac
+  [ "$SECONDS" -lt "$end" ] || fail "$container is not ready after $start_timeout s: $health"
   sleep "$poll"
 done
 code="$(curl -sS --max-time 60 -o /dev/null -w '%{http_code}' -X POST "$check_url")" || code="none"

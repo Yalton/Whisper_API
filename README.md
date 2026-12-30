@@ -378,7 +378,7 @@ Then nothing restarts before the GPU has no request, job or queue. If it stays
 busy for `IDLE_TIMEOUT` seconds, the deploy fails and both services keep
 running as they were. The deploy job's own time limit must be longer than that
 plus the time of a build. Optional too: `START_TIMEOUT` (300), `POLL_SECONDS`
-(5) and `TOKEN_FILE`, the stack's `.env` by default; if the deploying user
+(5), `HEALTH_URL` (`/health` at the host of `CHECK_URL`) and `TOKEN_FILE`, the stack's `.env` by default; if the deploying user
 cannot read it, the token is taken from the running container.
 
 Now, your Whisper API is set up and running, either locally or within a Docker container, based on your setup choice. Follow the next sections for how to use the API and contribute to its development.
