@@ -1,12 +1,14 @@
 """Lazy, idle-evictable ASR backends.
 
 The HTTP layer consumes one normalized result shape, while model-specific
-details live here. Whisper and NVIDIA Parakeet are both available at once:
+details live here (parakeet_onnx.py for the ONNX form of Parakeet). Whisper and
+NVIDIA Parakeet are available at once:
 each request picks one, and each model loads on first use and is released
 after it has been idle, independently of the other.
 """
 
 from .config import settings
+from . import parakeet_onnx
 from .models import TranscriptionResult, TranscriptionSegment
 
 import aiofiles
@@ -21,10 +23,10 @@ import tempfile
 import threading
 import time
 from datetime import datetime
-from typing import Any
+from typing import Any, Callable
 
 
-BACKENDS = ("whisper", "parakeet")
+BACKENDS = ("whisper", "parakeet", "parakeet-onnx")
 
 _models: dict[str, Any] = {}
 _active = {backend: 0 for backend in BACKENDS}
@@ -36,6 +38,10 @@ _lock = threading.Lock()
 _parakeet_lock = threading.Lock()
 
 
+class RequestDropped(Exception):
+    """The client hung up, so nobody is waiting for the rest of the work."""
+
+
 def now() -> float:
     return time.monotonic()
 
@@ -43,7 +49,8 @@ def now() -> float:
 def resolve_backend(model: str | None) -> str:
     """Map a request's OpenAI-style `model` field to a backend.
 
-    Anything naming Parakeet selects it and anything naming Whisper (including
+    `parakeet-onnx` selects the ONNX form of Parakeet where its package is
+    installed. Anything else naming Parakeet selects the NeMo one, and anything naming Whisper (including
     `whisper-1` and bare size names such as `large-v3`) selects Whisper. Other
     values, or none, fall back to ASR_BACKEND so existing callers that send
     arbitrary model names keep working. With ASR_ONLY_BACKEND set, that
@@ -52,6 +59,8 @@ def resolve_backend(model: str | None) -> str:
     if settings.ASR_ONLY_BACKEND:
         return _backend(settings.ASR_ONLY_BACKEND)
     name = (model or "").strip().lower()
+    if name in ("parakeet-onnx", parakeet_onnx.MODEL) and parakeet_onnx.installed():
+        return "parakeet-onnx"
     if "parakeet" in name or name == settings.PARAKEET_MODEL.lower():
         return "parakeet"
     if "whisper" in name or name == settings.MODEL_SIZE.lower() or name.startswith(
@@ -65,7 +74,7 @@ def _backend(backend: str | None) -> str:
     backend = settings.ASR_BACKEND if backend is None else backend
     if backend not in BACKENDS:
         raise ValueError(
-            f"Unsupported ASR backend {backend!r}; use 'whisper' or 'parakeet'"
+            f"Unsupported ASR backend {backend!r}; use one of {', '.join(BACKENDS)}"
         )
     return backend
 
@@ -110,6 +119,8 @@ def _load_parakeet_model():
 
 
 def _load_model(backend: str):
+    if backend == "parakeet-onnx":
+        return parakeet_onnx.load()
     if backend == "parakeet":
         return _load_parakeet_model()
     return _load_whisper_model()
@@ -171,13 +182,36 @@ def model_session(backend: str | None = None):
             _last_used[backend] = now()
 
 
+def _preloads() -> bool:
+    return settings.ASR_ONLY_BACKEND == "parakeet-onnx"
+
+
+def preload_model() -> None:
+    """Load the model now if this server runs only the ONNX backend."""
+    if _preloads():
+        with model_session("parakeet-onnx"):
+            pass
+
+
+def ready() -> bool:
+    """Whether a request would be served without waiting for a preloaded model.
+
+    A server that loads models on demand is ready once it runs. Reads without
+    the lock, which is held for as long as a model takes to load.
+    """
+    return not _preloads() or "parakeet-onnx" in _models
+
+
 def maybe_evict_idle_model(idle_timeout: float, now: float | None = None) -> bool:
-    """Release every loaded model idle for idle_timeout; True if any was."""
+    """Release every loaded model idle for idle_timeout; True if any was.
+
+    A preloaded model stays: the server is there to have it ready.
+    """
     current = time.monotonic() if now is None else now
     evicted = []
     with _lock:
         for backend in list(_models):
-            if _active[backend] > 0:
+            if _active[backend] > 0 or (_preloads() and backend == "parakeet-onnx"):
                 continue
             idle_for = current - _last_used[backend]
             if idle_for < idle_timeout:
@@ -252,8 +286,11 @@ async def save_uploaded_file(upload_file, path: str):
 
 
 def configured_model_name(backend: str | None = None) -> str:
-    if _backend(backend) == "parakeet":
+    backend = _backend(backend)
+    if backend == "parakeet":
         return settings.PARAKEET_MODEL
+    if backend == "parakeet-onnx":
+        return parakeet_onnx.MODEL
     return settings.MODEL_SIZE
 
 
@@ -452,7 +489,9 @@ def _transcribe_whisper(model, file_path, include_word_timestamps, language, pro
     )
 
 
-def _transcribe_parakeet(model, file_path, include_word_timestamps, language):
+def _transcribe_parakeet(
+    model, file_path, include_word_timestamps, language, stop_if_dropped
+):
     # NeMo reads audio itself and expects 16 kHz mono; uploads can be any
     # container ffmpeg understands, so convert first.
     work_dir = tempfile.mkdtemp(prefix="parakeet_", dir=settings.UPLOAD_DIRECTORY)
@@ -461,6 +500,8 @@ def _transcribe_parakeet(model, file_path, include_word_timestamps, language):
         _ffmpeg_to_mono_16k(file_path, [wav_path])
         duration = _audio_duration(wav_path)
         with _parakeet_lock:
+            # The wait for the lock can be long; the client may have left.
+            stop_if_dropped()
             try:
                 hypothesis = model.transcribe(
                     [wav_path], batch_size=1, timestamps=True, verbose=False
@@ -517,8 +558,8 @@ def _transcribe_parakeet(model, file_path, include_word_timestamps, language):
 
 async def detect_language(file_path: str, backend: str | None = None):
     backend = _backend(backend)
-    if backend == "parakeet":
-        raise NotImplementedError("The parakeet backend does not detect language")
+    if backend != "whisper":
+        raise NotImplementedError(f"The {backend} backend does not detect language")
 
     def run_whisper_detection():
         # transcribe() decodes the whole file before detecting, so for
@@ -546,22 +587,46 @@ async def transcribe_audio(
     language: str | None = None,
     prompt: str | None = None,
     backend: str | None = None,
+    dropped: Callable[[], bool] = lambda: False,
 ) -> TranscriptionResult:
+    """Transcribe one file.
+
+    `dropped` tells whether the client has hung up. It is asked before each
+    model pass, and a pass already running is finished. Raises RequestDropped.
+    """
     backend = _backend(backend)
+    if backend == "parakeet-onnx" and include_word_timestamps:
+        raise NotImplementedError(
+            "The parakeet-onnx backend does not give word timestamps"
+        )
+
+    def stop_if_dropped():
+        if dropped():
+            raise RequestDropped
 
     def transcribe_one(path):
+        stop_if_dropped()
         with model_session(backend) as model:
+            if backend == "parakeet-onnx":
+                return parakeet_onnx.transcribe(
+                    model, path, language, stop_if_dropped
+                )
             if backend == "parakeet":
                 # Parakeet has no decoder prompt; it punctuates on its own.
                 return _transcribe_parakeet(
-                    model, path, include_word_timestamps, language
+                    model, path, include_word_timestamps, language, stop_if_dropped
                 )
             return _transcribe_whisper(
                 model, path, include_word_timestamps, language, prompt
             )
 
     def run_transcription():
-        duration = _audio_duration(file_path)
+        duration = None
+        if backend == "parakeet-onnx":
+            # A plain WAV, which dictation sends, needs no ffprobe or ffmpeg.
+            duration = parakeet_onnx.wav_duration(file_path)
+        if duration is None:
+            duration = _audio_duration(file_path)
         if _needs_chunking(duration, backend):
             return _transcribe_chunked(transcribe_one, file_path, duration, backend)
         return transcribe_one(file_path)

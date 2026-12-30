@@ -1,4 +1,3 @@
-import yt_dlp
 import hmac
 
 from fastapi import Header, HTTPException
@@ -29,6 +28,9 @@ def download_youtube_audio(youtube_url: str, download_path: str) -> str:
     Returns:
         str: The path to the downloaded audio file.
     """
+    # Imported here so that a server for uploads only can leave it out.
+    import yt_dlp
+
     ydl_opts = {
         'format': 'bestaudio/best',
         'postprocessors': [{

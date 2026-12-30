@@ -8,7 +8,8 @@ system:
   summary: |
     Self-hosted speech-to-text HTTP API with an OpenAI-style transcription
     route, for the owner's own tools and dictation. Whisper and NVIDIA
-    Parakeet run on a graphics card in a container.
+    Parakeet run on a graphics card in a container; Parakeet's ONNX form runs
+    on a plain processor as a systemd user service.
 
 # Tests, docs, lockfiles, build manifests and tool metadata are ignored by
 # default; list any other files placement checks should skip under ignore.
@@ -18,13 +19,15 @@ ignore: []
 concepts:
   - id: "asr-api"
     name: "Speech-to-text API"
-    summary: HTTP routes, settings and the ASR backends behind them. Routes are POST /v1/audio/transcriptions, /v1/audio/language_detection/ and /v1/test/.
+    summary: HTTP routes, settings and the ASR backends behind them, with the systemd user unit that runs the processor-only form. Routes are POST /v1/audio/transcriptions, /v1/audio/language_detection/ and /v1/test/, and GET /health.
     reason: One small process with one lifecycle; each backend is a file or section in the same package.
-    paths: ["main.py", "modules/**", "docs/*.json"]
+    paths: ["main.py", "modules/**", "systemd/**", "docs/*.json", "requirements-onnx.txt"]
     env:
       - AUTH_TOKEN
       - ASR_BACKEND
       - ASR_ONLY_BACKEND
+      - ASR_HOST
+      - ASR_PORT
       - ASR_IDLE_TIMEOUT
       - ASR_CHUNK_SECONDS
       - WHISPER_IDLE_TIMEOUT
@@ -34,9 +37,14 @@ concepts:
       - PARAKEET_MODEL
       - PARAKEET_CHUNK_SECONDS
       - PARAKEET_LOCAL_ATTENTION
-    kind: entrypoint  # started by Docker; nothing imports it
+      - PARAKEET_ONNX_PATH
+      - PARAKEET_ONNX_QUANTIZATION
+      - PARAKEET_ONNX_THREADS
+      - PARAKEET_ONNX_MAX_PART_SECONDS
+    kind: entrypoint  # started by Docker or systemd; nothing imports it
     rules:
       - Every backend returns the same TranscriptionResult; model details stay behind it.
+      - With the ONNX settings unset, the container behaves as before.
 
 limits:
   file_lines: 1000

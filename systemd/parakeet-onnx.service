@@ -1,0 +1,23 @@
+[Unit]
+Description=Speech to text for this computer (Parakeet on the processor)
+Documentation=https://github.com/Yalton/Whisper_API#on-a-processor-as-a-user-service
+
+[Service]
+WorkingDirectory=%h/.local/share/parakeet-onnx/app
+EnvironmentFile=%h/.config/parakeet-onnx/env
+ExecStart=%h/.local/share/parakeet-onnx/venv/bin/python main.py
+Restart=always
+RestartSec=5
+# The model must answer at once, so it is never swapped out. It holds about
+# 1.1 GB; a runaway request is stopped at the limit and the service restarts.
+MemorySwapMax=0
+MemoryMax=3G
+# Someone is waiting for each answer, and it takes about a second of work, so
+# it goes ahead of other programs of the same user when the computer is busy.
+CPUWeight=1000
+# Uploads are written to /tmp and removed after each request.
+PrivateTmp=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

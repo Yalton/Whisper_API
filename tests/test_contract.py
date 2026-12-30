@@ -23,7 +23,7 @@ from modules.models import TranscriptionResult
 def make_client(tmp_path, monkeypatch, seen_languages=None, seen_prompts=None,
                 seen_backends=None):
     async def fake_transcribe_audio(_, include_word_timestamps=False, language=None,
-                                    prompt=None, backend=None):
+                                    prompt=None, backend=None, dropped=None):
         if seen_prompts is not None:
             seen_prompts.append(prompt)
         if seen_backends is not None:

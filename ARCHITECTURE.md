@@ -3,9 +3,11 @@
 `main.py` starts one FastAPI process. `modules/routes.py` checks the token,
 saves the upload and picks a backend from the request's `model` field.
 `modules/transcription.py` loads that backend's model on first use, splits long
-audio, runs the model and returns one result shape whichever backend ran. A
-loop releases models that have been idle, so the graphics card is free for
-other work. Settings come from environment variables, read in
+audio, runs the model and returns one result shape whichever backend ran. The
+ONNX form of Parakeet lives in `modules/parakeet_onnx.py`; a server that runs
+only that one loads it before opening its port and keeps it. A loop releases
+other models that have been idle, so the graphics card is free for other work.
+When a client hangs up, its request stops before the next model pass. Settings come from environment variables, read in
 `modules/config.py`.
 
 The section between the arc markers is generated from `.arch/registry.yaml` by
@@ -16,11 +18,11 @@ The section between the arc markers is generated from `.arch/registry.yaml` by
 
 ## Architecture registry
 
-**Whisper_API**: Self-hosted speech-to-text HTTP API with an OpenAI-style transcription route, for the owner's own tools and dictation. Whisper and NVIDIA Parakeet run on a graphics card in a container.
+**Whisper_API**: Self-hosted speech-to-text HTTP API with an OpenAI-style transcription route, for the owner's own tools and dictation. Whisper and NVIDIA Parakeet run on a graphics card in a container; Parakeet's ONNX form runs on a plain processor as a systemd user service.
 
 ### Concepts
 
 | Concept | Owns paths | Storage | Env | Summary |
 |---|---|---|---|---|
-| asr-api (Speech-to-text API) | `main.py`, `modules/**`, `docs/*.json` |  | AUTH_TOKEN, ASR_BACKEND, ASR_ONLY_BACKEND, ASR_IDLE_TIMEOUT, ASR_CHUNK_SECONDS, WHISPER_IDLE_TIMEOUT, WHISPER_MODEL_SIZE, WHISPER_BATCH_SIZE, COMPUTE_DEVICE, PARAKEET_MODEL, PARAKEET_CHUNK_SECONDS, PARAKEET_LOCAL_ATTENTION | HTTP routes, settings and the ASR backends behind them. Routes are POST /v1/audio/transcriptions, /v1/audio/language_detection/ and /v1/test/. *Why:* One small process with one lifecycle; each backend is a file or section in the same package. *Kind:* entrypoint. |
+| asr-api (Speech-to-text API) | `main.py`, `modules/**`, `systemd/**`, `docs/*.json`, `requirements-onnx.txt` |  | AUTH_TOKEN, ASR_BACKEND, ASR_ONLY_BACKEND, ASR_HOST, ASR_PORT, ASR_IDLE_TIMEOUT, ASR_CHUNK_SECONDS, WHISPER_IDLE_TIMEOUT, WHISPER_MODEL_SIZE, WHISPER_BATCH_SIZE, COMPUTE_DEVICE, PARAKEET_MODEL, PARAKEET_CHUNK_SECONDS, PARAKEET_LOCAL_ATTENTION, PARAKEET_ONNX_PATH, PARAKEET_ONNX_QUANTIZATION, PARAKEET_ONNX_THREADS, PARAKEET_ONNX_MAX_PART_SECONDS | HTTP routes, settings and the ASR backends behind them, with the systemd user unit that runs the processor-only form. Routes are POST /v1/audio/transcriptions, /v1/audio/language_detection/ and /v1/test/, and GET /health. *Why:* One small process with one lifecycle; each backend is a file or section in the same package. *Kind:* entrypoint. |
 <!-- arc:end -->

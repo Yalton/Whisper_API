@@ -114,6 +114,49 @@ To get a local copy up and running follow these simple steps. This project suppo
    docker compose up -d
    ```
 
+#### On a Processor, as a User Service
+
+A computer without a spare graphics card can run Parakeet on its processor.
+The `parakeet-onnx` backend uses the same model exported to ONNX and needs
+neither PyTorch nor NeMo. With 4 threads on a desktop processor a 5 s clip
+takes about 0.4 s. These steps install it for one user, on Linux with systemd,
+reachable only from the same computer. They need Python 3.12 or newer, and no
+root.
+
+1. Get the code, its packages and the model
+   ([CC-BY-4.0](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx), 660 MB):
+   ```sh
+   cd ~/.local/share && mkdir -p parakeet-onnx && cd parakeet-onnx
+   git clone https://github.com/Yalton/Whisper_API.git app
+   python3 -m venv venv
+   venv/bin/pip install -r app/requirements-onnx.txt huggingface_hub
+   venv/bin/hf download istupakov/parakeet-tdt-0.6b-v3-onnx \
+     --revision 14bad591109f9512ad41f964d38c55b3c5d4a67e --local-dir model \
+     config.json vocab.txt nemo128.onnx \
+     encoder-model.int8.onnx decoder_joint-model.int8.onnx
+   ```
+2. Write the settings to `~/.config/parakeet-onnx/env`, readable only by you
+   (`chmod 600`):
+   ```sh
+   AUTH_TOKEN=<a long random token>
+   ASR_ONLY_BACKEND=parakeet-onnx
+   ASR_HOST=127.0.0.1
+   ASR_PORT=8004
+   PARAKEET_ONNX_PATH=/home/<you>/.local/share/parakeet-onnx/model
+   PARAKEET_ONNX_THREADS=4
+   ```
+3. Start it, now and at every login:
+   ```sh
+   systemctl --user enable --now ~/.local/share/parakeet-onnx/app/systemd/parakeet-onnx.service
+   curl http://127.0.0.1:8004/health
+   ```
+
+The port opens once the model is loaded, about 8 seconds after the start. The
+service restarts by itself, may use at most 3 GB of memory and is never moved
+to swap. To update, run `git pull` in `app` and restart the service. To remove
+it, run `systemctl --user disable --now parakeet-onnx` and delete the two
+`parakeet-onnx` folders.
+
 ### Usage 
 
 Getting a basic transcription is easy, simply invoke the following request 
@@ -204,7 +247,8 @@ that. Parakeet ignores it and punctuates on its own.
 
 The OpenAI-style `model` field picks the backend for each request:
 
-- `parakeet`, or any name containing it such as `nvidia/parakeet-tdt-0.6b-v3`,
+- `parakeet-onnx` uses Parakeet's ONNX form.
+- `parakeet`, or any other name containing it such as `nvidia/parakeet-tdt-0.6b-v3`,
   uses Parakeet.
 - `whisper-1`, or a Whisper size such as `large-v3`, uses Whisper.
 - Anything else, or no `model` field, uses `ASR_BACKEND` (Whisper by default).
@@ -229,13 +273,16 @@ The application's behavior can be customized using environment variables. When r
 
 - `AUTH_TOKEN`: Token used for authenticating to the API. Supply it as
   `Authorization: Bearer <token>`. The legacy raw-token header remains supported.
-- `ASR_BACKEND`: `whisper` (default) or `parakeet`; the backend for requests
+- `ASR_HOST`, `ASR_PORT`: Address and port to listen on. Default `0.0.0.0` and
+  `8000`; use `127.0.0.1` to accept connections from this computer only.
+- `ASR_BACKEND`: `whisper` (default), `parakeet` or `parakeet-onnx`; the backend for requests
   whose `model` field names neither.
-- `ASR_ONLY_BACKEND`: `whisper` or `parakeet`. When set, every request uses
+- `ASR_ONLY_BACKEND`: `whisper`, `parakeet` or `parakeet-onnx`. When set, every request uses
   that backend and the `model` field is ignored. Use it to run a second
   instance that serves only Parakeet, with its own token and port, so a client
   that sends OpenAI's default `whisper-1` never loads Whisper there. Empty
-  (default) keeps the per-request choice above.
+  (default) keeps the per-request choice above. With `parakeet-onnx` the model
+  is loaded at the start, before the port opens.
 - `WHISPER_MODEL_SIZE`: The model size of the Whisper model to use (e.g., `tiny`, `base`, `small`, `medium`, `large`, `large-v2`).
 - `COMPUTE_DEVICE`: Set to `cuda` to use GPU acceleration, or `cpu` for CPU processing.
 - `WHISPER_BATCH_SIZE`: Whisper only. Above `0`, uses faster-whisper's
@@ -255,8 +302,17 @@ The application's behavior can be customized using environment variables. When r
   80 ms frames each side. Defaults to `256`, as NVIDIA recommends for long
   audio. `0` restores full attention, which ran out of memory on a 20-minute
   chunk on a 24 GB RTX 4090.
+- `PARAKEET_ONNX_PATH`: Folder with the ONNX files. Empty (default) downloads
+  them, which needs the `huggingface_hub` package.
+- `PARAKEET_ONNX_QUANTIZATION`: `int8` (default), which is small and fast, or
+  empty for full size.
+- `PARAKEET_ONNX_THREADS`: Processor threads for one request. Defaults to `4`.
+- `PARAKEET_ONNX_MAX_PART_SECONDS`: The ONNX backend cuts longer audio at its
+  quietest moments into parts of at most this length. Defaults to `20`, because
+  the small model sometimes skips a passage in longer audio. `0` sends it whole.
 - `ASR_IDLE_TIMEOUT`: Seconds before inactive model weights are released.
-  Defaults to `300`; set to `0` to keep loaded models resident.
+  Defaults to `300`; set to `0` to keep loaded models resident. A server that
+  runs only `parakeet-onnx` always keeps its model.
 - `NVIDIA_VISIBLE_DEVICES`: Specifies which GPUs to use (e.g., `all`, `0`, `1`).
 - `NVIDIA_DRIVER_CAPABILITIES`: Set to `compute,utility` for CUDA computations.
 
@@ -273,10 +329,13 @@ environment:
   - NVIDIA_DRIVER_CAPABILITIES=compute,utility
 ```
 
+`GET /health` answers 200 when requests can be served.
+
 Parakeet punctuates and capitalizes on its own and ignores `prompt`. It does
 not report the language it heard: `language` echoes the request's `language`
 field, or is `null` without one, and `language_probability` and word-level
-`probability` are `null`. The language detection endpoint takes the same
+`probability` are `null`. The `parakeet-onnx` backend has no word timestamps and
+answers a request for them with `400`. The language detection endpoint takes the same
 `model` field and returns `400` for Parakeet. Chunks are cut at fixed times, so a word spoken across a 20-minute
 boundary can be split or lost.
 
