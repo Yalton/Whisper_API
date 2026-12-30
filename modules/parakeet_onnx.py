@@ -47,41 +47,44 @@ def load():
     return model
 
 
-def _open_plain_wav(path: str):
-    """An open 16 kHz mono 16-bit WAV, or None for anything else."""
-    try:
-        reader = wave.open(path, "rb")
-    except (wave.Error, EOFError):
-        return None
-    if (reader.getframerate(), reader.getnchannels(), reader.getsampwidth()) != (
-        SAMPLE_RATE, 1, 2
-    ):
-        reader.close()
-        return None
-    return reader
+def _find_samples(path: str) -> tuple[int, int] | None:
+    """Where a 16 kHz mono 16-bit WAV holds its samples: (first byte, size).
+
+    None for any other file. The size comes from the header, but a WAV written
+    to a pipe can declare a wrong length there: the file's end limits it, and a
+    declared length of 0 means everything up to that end.
+    """
+    with open(path, "rb") as file:
+        try:
+            reader = wave.open(file, "rb")
+        except (wave.Error, EOFError):
+            return None
+        if (reader.getframerate(), reader.getnchannels(), reader.getsampwidth()) != (
+            SAMPLE_RATE, 1, 2
+        ):
+            return None
+        # wave.open stops reading where the samples begin.
+        start = file.tell()
+        available = os.path.getsize(path) - start
+        size = min(reader.getnframes() * 2 or available, available)
+        return start, size - size % 2
 
 
 def wav_duration(path: str) -> float | None:
-    """Seconds of audio in a 16 kHz mono 16-bit WAV; None for anything else.
-
-    Measured from the file size, since a WAV written to a pipe can declare a
-    wrong length in its header.
-    """
-    reader = _open_plain_wav(path)
-    if reader is None:
-        return None
-    with reader:
-        available = os.path.getsize(path) // 2
-        return min(reader.getnframes(), available) / SAMPLE_RATE
+    """Seconds of audio in a 16 kHz mono 16-bit WAV; None for anything else."""
+    found = _find_samples(path)
+    return None if found is None else found[1] // 2 / SAMPLE_RATE
 
 
 def _read_samples(path: str):
     import numpy as np
 
-    reader = _open_plain_wav(path)
-    if reader is not None:
-        with reader:
-            raw = reader.readframes(reader.getnframes())
+    found = _find_samples(path)
+    if found is not None:
+        start, size = found
+        with open(path, "rb") as file:
+            file.seek(start)
+            raw = file.read(size)
     else:
         raw = subprocess.run(
             ["ffmpeg", "-nostdin", "-v", "error", "-i", path, "-vn", "-ac", "1",
