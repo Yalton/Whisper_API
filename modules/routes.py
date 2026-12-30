@@ -31,6 +31,12 @@ def _remove_upload(file_path):
             settings.logger.warning("Could not remove temporary upload %s", file_path)
 
 
+def _refused(reason: NotImplementedError) -> HTTPException:
+    """Log why the chosen backend cannot do what was asked; return the 400."""
+    settings.logger.info("Refused the request: %s", reason)
+    return HTTPException(status_code=400, detail=str(reason))
+
+
 @contextlib.asynccontextmanager
 async def _watch_for_hang_up(request: Request):
     """Yields a function that tells whether the client has hung up."""
@@ -104,7 +110,7 @@ async def language_detection(
             "probability": probability
         }
     except NotImplementedError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise _refused(e)
     finally:
         _remove_upload(file_path)
 
@@ -212,7 +218,7 @@ async def transcribe_upload_file(
         # Nobody receives this; 499 is the usual code for it in access logs.
         raise HTTPException(status_code=499, detail="The client hung up")
     except NotImplementedError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise _refused(e)
     except Exception as e:
         settings.logger.error(f"Unhandled exception: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Internal server error")
