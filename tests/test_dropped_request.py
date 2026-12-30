@@ -1,8 +1,11 @@
 """A client that hangs up must not cost a model pass.
 
-Runs the real routes under uvicorn, with real connections that are closed and a
-fake model that is slow, because an in-process test client cannot hang up.
+Runs the real routes under uvicorn, with real connections that are closed,
+because an in-process test client cannot hang up. The fake model's passes last
+until the test releases them, and each step waits for the server to have seen
+the one before, so the speed of the machine does not matter.
 """
+import contextlib
 import http.client
 import json
 import socket
@@ -16,20 +19,29 @@ from fastapi import FastAPI
 from modules import routes, transcription
 from test_parakeet_onnx import speech, write_wav
 
-PASS_SECONDS = 0.5
+# Only a hang reaches this; nothing is timed against it.
+GIVE_UP_SECONDS = 60
 
 
-class SlowModel:
-    """Both backends' model: counts passes, each taking PASS_SECONDS."""
+def wait_for(condition):
+    deadline = time.monotonic() + GIVE_UP_SECONDS
+    while not condition():
+        assert time.monotonic() < deadline, "gave up waiting"
+        time.sleep(0.01)
+
+
+class HeldModel:
+    """Both backends' model: counts passes, each lasting until `release`."""
 
     def __init__(self):
         self.passes = 0
         self.started = threading.Event()
+        self.release = threading.Event()
 
     def _run(self):
         self.passes += 1
         self.started.set()
-        time.sleep(PASS_SECONDS)
+        assert self.release.wait(GIVE_UP_SECONDS)
 
     def transcribe(self, audio, **kwargs):
         self._run()
@@ -42,7 +54,7 @@ class SlowModel:
 
 @pytest.fixture
 def model(tmp_path, monkeypatch):
-    fake = SlowModel()
+    fake = HeldModel()
     settings = transcription.settings
     monkeypatch.setattr(transcription, "_load_model", lambda backend: fake)
     monkeypatch.setattr(
@@ -54,11 +66,38 @@ def model(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "PARAKEET_ONNX_MAX_PART_SECONDS", 10.0)
     transcription.reset_model_state()
     yield fake
+    fake.release.set()
     transcription.reset_model_state()
 
 
+class Requests:
+    """What the server knows of its requests, once their upload is read."""
+
+    def __init__(self):
+        self.dropped = []  # one function per request: has the client hung up?
+        self.finished = 0
+
+
 @pytest.fixture
-def port(model):
+def requests(monkeypatch):
+    seen = Requests()
+    watch = routes._watch_for_hang_up
+
+    @contextlib.asynccontextmanager
+    async def recorded(request):
+        async with watch(request) as dropped:
+            seen.dropped.append(dropped)
+            try:
+                yield dropped
+            finally:
+                seen.finished += 1
+
+    monkeypatch.setattr(routes, "_watch_for_hang_up", recorded)
+    return seen
+
+
+@pytest.fixture
+def port(model, requests):
     app = FastAPI()
     app.include_router(routes.router)
     with socket.socket() as probe:
@@ -69,9 +108,9 @@ def port(model):
     )
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
-    while not server.started:
-        time.sleep(0.01)
+    wait_for(lambda: server.started)
     yield number
+    model.release.set()
     server.should_exit = True
     thread.join(10)
 
@@ -83,7 +122,7 @@ def send(port, audio):
         f'--{boundary}\r\nContent-Disposition: form-data; name="file"; '
         'filename="phrase.wav"\r\nContent-Type: audio/wav\r\n\r\n'
     ).encode()
-    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=GIVE_UP_SECONDS)
     connection.request(
         "POST",
         "/v1/audio/transcriptions",
@@ -103,34 +142,48 @@ def text(connection):
     return body["text"]
 
 
-def test_dropped_requests_leave_the_parakeet_queue(port, model, tmp_path, monkeypatch):
+def hang_up(connections, requests):
+    """Close the connections and wait until the server has noticed each."""
+    for connection in connections:
+        connection.close()
+    wait_for(lambda: all(dropped() for dropped in requests.dropped))
+
+
+def test_dropped_requests_leave_the_parakeet_queue(
+    port, model, requests, tmp_path, monkeypatch
+):
     monkeypatch.setattr(transcription.settings, "ASR_ONLY_BACKEND", "parakeet")
     audio = write_wav(tmp_path / "a.wav", speech(3)).read_bytes()
     dropped = [send(port, audio)]
-    assert model.started.wait(10)
+    wait_for(model.started.is_set)
     dropped += [send(port, audio) for _ in range(3)]
-    time.sleep(PASS_SECONDS / 4)
-    for connection in dropped:
-        connection.close()
-    start = time.monotonic()
-    assert text(send(port, audio)) == "nemo"
-    waited = time.monotonic() - start
+    wait_for(lambda: len(requests.dropped) == 4)
+    hang_up(dropped, requests)
+    kept = send(port, audio)
+    wait_for(lambda: len(requests.dropped) == 5)
+    model.release.set()
+    assert text(kept) == "nemo"
+    wait_for(lambda: requests.finished == 5)
     # The pass that had begun ends; the three that waited never start.
-    assert model.passes == 2, f"{model.passes} passes, waited {waited:.1f} s"
-    assert waited < 3 * PASS_SECONDS
+    assert model.passes == 2
 
 
-def test_dropped_request_stops_between_onnx_parts(port, model, tmp_path, monkeypatch):
+def test_dropped_request_stops_between_onnx_parts(
+    port, model, requests, tmp_path, monkeypatch
+):
     monkeypatch.setattr(transcription.settings, "ASR_ONLY_BACKEND", "parakeet-onnx")
     audio = write_wav(tmp_path / "b.wav", speech(60)).read_bytes()
     connection = send(port, audio)
-    assert model.started.wait(10)
-    connection.close()
-    time.sleep(4 * PASS_SECONDS)
+    wait_for(model.started.is_set)
+    hang_up([connection], requests)
+    model.release.set()
+    wait_for(lambda: requests.finished == 1)
     assert model.passes == 1
 
 
-def test_dropped_request_stops_between_chunks(port, model, tmp_path, monkeypatch):
+def test_dropped_request_stops_between_chunks(
+    port, model, requests, tmp_path, monkeypatch
+):
     monkeypatch.setattr(transcription.settings, "ASR_ONLY_BACKEND", "parakeet")
     monkeypatch.setattr(transcription, "_needs_chunking", lambda *args: True)
 
@@ -142,8 +195,9 @@ def test_dropped_request_stops_between_chunks(port, model, tmp_path, monkeypatch
 
     monkeypatch.setattr(transcription, "_split_audio", split)
     connection = send(port, write_wav(tmp_path / "c.wav", speech(3)).read_bytes())
-    assert model.started.wait(10)
-    connection.close()
-    time.sleep(4 * PASS_SECONDS)
+    wait_for(model.started.is_set)
+    hang_up([connection], requests)
+    model.release.set()
+    wait_for(lambda: requests.finished == 1)
     assert model.passes == 1
     assert not list(tmp_path.glob("chunks_*")), "the chunks were left behind"
