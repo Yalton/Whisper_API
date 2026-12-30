@@ -137,13 +137,31 @@ def test_almost_empty_audio_gives_no_text(client, model, tmp_path):
     assert model.lengths == []
 
 
-def test_word_timestamps_are_refused(client, tmp_path):
+def refusals(caplog):
+    return [r.getMessage() for r in caplog.records if "Refused" in r.getMessage()]
+
+
+def test_word_timestamps_are_refused(client, tmp_path, caplog):
+    caplog.set_level("INFO")
     response = post(
         client, write_wav(tmp_path / "e.wav", speech(1)),
         **{"timestamp_granularities[]": "word"},
     )
     assert response.status_code == 400
     assert "word timestamps" in response.json()["detail"]
+    assert refusals(caplog) == ["Refused the request: " + response.json()["detail"]]
+
+
+def test_language_detection_is_refused(client, tmp_path, caplog):
+    caplog.set_level("INFO")
+    with open(write_wav(tmp_path / "l.wav", speech(1)), "rb") as audio:
+        response = client.post(
+            "/v1/audio/language_detection/",
+            headers={"Authorization": "Bearer test-secret"},
+            files={"file": ("phrase.wav", audio, "audio/wav")},
+        )
+    assert response.status_code == 400
+    assert refusals(caplog) == ["Refused the request: " + response.json()["detail"]]
 
 
 def test_model_name_selects_the_backend(monkeypatch):
