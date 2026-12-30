@@ -1,0 +1,50 @@
+# arc architecture registry. Schema: SPEC.md, "Registry schema"; optional
+# keys (non_goals, boundaries, flags, removals, modules, checks) go here too.
+# Add a concept with 'arc concept add'; after a hand edit run 'arc validate'.
+version: 1
+
+system:
+  name: "Whisper_API"
+  summary: |
+    Self-hosted speech-to-text HTTP API with an OpenAI-style transcription
+    route, for the owner's own tools and dictation. Whisper and NVIDIA
+    Parakeet run on a graphics card in a container.
+
+# Tests, docs, lockfiles, build manifests and tool metadata are ignored by
+# default; list any other files placement checks should skip under ignore.
+ignore_defaults: true
+ignore: []
+
+concepts:
+  - id: "asr-api"
+    name: "Speech-to-text API"
+    summary: HTTP routes, settings and the ASR backends behind them. Routes are POST /v1/audio/transcriptions, /v1/audio/language_detection/ and /v1/test/.
+    reason: One small process with one lifecycle; each backend is a file or section in the same package.
+    paths: ["main.py", "modules/**", "docs/*.json"]
+    env:
+      - AUTH_TOKEN
+      - ASR_BACKEND
+      - ASR_ONLY_BACKEND
+      - ASR_IDLE_TIMEOUT
+      - ASR_CHUNK_SECONDS
+      - WHISPER_IDLE_TIMEOUT
+      - WHISPER_MODEL_SIZE
+      - WHISPER_BATCH_SIZE
+      - COMPUTE_DEVICE
+      - PARAKEET_MODEL
+      - PARAKEET_CHUNK_SECONDS
+      - PARAKEET_LOCAL_ATTENTION
+    kind: entrypoint  # started by Docker; nothing imports it
+    rules:
+      - Every backend returns the same TranscriptionResult; model details stay behind it.
+
+limits:
+  file_lines: 1000
+  function_lines: 150
+
+# true when the repository tracks work in beads.
+beads: false
+
+# The gate's leaks check: this repository is copied to public GitHub.
+leaks:
+  visibility: public
