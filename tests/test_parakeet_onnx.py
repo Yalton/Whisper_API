@@ -94,6 +94,20 @@ def test_dictation_wav_needs_no_ffmpeg(client, model, tmp_path, monkeypatch):
     assert model.lengths == [3.0]
 
 
+@pytest.mark.parametrize("declared", [0, 0xFFFFFFFF])
+def test_wav_with_a_wrong_length_is_read_whole(client, model, tmp_path, declared):
+    """A program that streams a WAV cannot fill in its length afterwards."""
+    path = write_wav(tmp_path / "s.wav", speech(3))
+    audio = bytearray(path.read_bytes())
+    assert audio[36:40] == b"data"
+    audio[40:44] = declared.to_bytes(4, "little")
+    path.write_bytes(audio)
+    response = post(client, path)
+    assert response.json()["text"] == "Part 1."
+    assert response.json()["duration"] == 3.0
+    assert model.lengths == [3.0]
+
+
 @pytest.mark.skipif(
     transcription.shutil.which("ffmpeg") is None, reason="needs ffmpeg"
 )
