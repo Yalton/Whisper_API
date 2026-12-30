@@ -1,8 +1,6 @@
-# Managed by 'arc init --ci gitea'; rerunning it overwrites this file.
-# Delete the line above to take ownership of the file.
-#
-# Installs the arc that wrote this file; rerun 'arc init --ci gitea' after
-# upgrading arc to move the pin.
+# This repository owns this file: it differs from what 'arc init --ci gitea'
+# writes in the runner and the time limit, and arc init leaves it alone. To
+# upgrade arc, change the version it installs below.
 name: arc
 on:
   pull_request:
