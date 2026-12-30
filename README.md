@@ -346,6 +346,35 @@ To change the environment variables:
    docker compose up -d
    ```
 
+#### Deploying
+
+`scripts/deploy.sh` builds the image and starts the stack; a deploy job can run
+it after it updates the checkout. By default it does what
+`docker compose up -d --build` does.
+
+A second stack can run the same checkout and image, for example one with
+`ASR_ONLY_BACKEND=parakeet`, started and stopped by a GPU scheduler (gpusched,
+or another one behind the three `scheduler_*` functions in the script). To have
+it recreated on each deploy too, put a file `whisper-api-deploy.env` in that
+stack's folder, beside this checkout:
+
+```sh
+SERVICE=parakeet                 # its compose service
+CONTAINER=parakeet-api           # its container
+TOKEN_VARIABLE=PARAKEET_TOKEN    # the variable its compose file reads the token from
+SCHEDULER_URL=http://127.0.0.1:9400   # gpusched's admin address
+SCHEDULER_UNIT=parakeet          # its name in gpusched
+CHECK_URL=http://127.0.0.1:8003/v1/audio/transcriptions
+IDLE_TIMEOUT=1800                # optional: seconds to wait for an idle GPU
+```
+
+Then nothing restarts before the GPU has no request, job or queue. If it stays
+busy for `IDLE_TIMEOUT` seconds, the deploy fails and both services keep
+running as they were. The deploy job's own time limit must be longer than that
+plus the time of a build. Optional too: `START_TIMEOUT` (300), `POLL_SECONDS`
+(5), `HEALTH_URL` (`/health` at the host of `CHECK_URL`) and `TOKEN_FILE`, the stack's `.env` by default; if the deploying user
+cannot read it, the token is taken from the running container.
+
 Now, your Whisper API is set up and running, either locally or within a Docker container, based on your setup choice. Follow the next sections for how to use the API and contribute to its development.
 
 The Docker Compose host port defaults to `8001` to avoid colliding with other local APIs;

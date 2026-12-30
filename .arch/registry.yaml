@@ -46,6 +46,19 @@ concepts:
       - Every backend returns the same TranscriptionResult; model details stay behind it.
       - With the ONNX settings unset, the container behaves as before.
 
+  - id: "deploy"
+    name: "Deploy script"
+    summary: Builds the image and starts the compose stack; recreates a second stack that runs the same checkout and image, once the GPU scheduler is idle.
+    reason: A deploy of this stack does not reach another stack that uses its code, which then keeps running the old version.
+    paths: ["scripts/deploy.sh"]
+    env:
+      - DEPLOY_SETTINGS
+    kind: entrypoint  # run by a deploy job or by hand; nothing imports it
+    rules:
+      - Without a settings file it deploys only this checkout's own stack.
+      - Nothing is restarted while a request or a job is on the GPU.
+      - A token is never printed, written to disk or put on a command line.
+
 limits:
   file_lines: 1000
   function_lines: 150
